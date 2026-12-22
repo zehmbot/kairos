@@ -90,7 +90,9 @@ window.READY = (async () => {
 })();
 ```
 
-Put files in `assets/`. Fonts for 3D text or canvas textures load in `READY` too.
+Put files in `assets/`. Fonts for 3D text or canvas textures load in `READY` too. Models you build with Blender
+(a recipe in `models/`, built by `kairos_build`: see the kairos-blender skill) load the same way, from
+`models/<name>.glb`.
 
 ## Light makes the scene
 

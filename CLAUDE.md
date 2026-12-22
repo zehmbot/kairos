@@ -18,7 +18,8 @@ Claude, and renders video files. The app UI is pixel art. The videos themselves 
 | `npm run readme-images`           | Regenerate the README's logo and feature icons in `docs/readme/` from the app's icons           |
 | `npm run setup`                   | Add the Kairos tools to Claude Code (same as Settings → Claude Code → Connect)                  |
 
-Requires Node.js 24+ and, from the render milestone on, ffmpeg on PATH. The hub also starts the **film server** on
+Requires Node.js 24+, ffmpeg on PATH and, for 3D models, Blender 5.2 or newer (the PATH, the usual installs or Steam;
+`KAIROS_BLENDER` points to another). The hub also starts the **film server** on
 http://127.0.0.1:7342 (`KAIROS_FILM_PORT`). App settings live in `~/.kairos/config.json` (`KAIROS_HOME` moves them).
 
 ## Layout
@@ -39,12 +40,14 @@ src/server/   Fastify hub: index.ts (entry), security.ts (request guard), studio
               claude-run.ts (runs `claude -p` with the Kairos tools), claude-jobs.ts (make the film, an
               ask), claude-steps.ts (a tool call in plain words), activity.ts (is Claude working on a
               film), claude-hooks.ts (hooks in film folders), sounds.ts (Kairos' own sound effects,
-              made from code), fx.ts (effect sounds on the Effects lane), fake-fish.ts / fake-claude.ts
-              (stand-ins for tests), routes/
+              made from code), fx.ts (effect sounds on the Effects lane), blender.ts (finds Blender, runs Kairos'
+              Blender tools), models.ts (a film's 3D models: recipes, builds, what's out of date),
+              fake-fish.ts / fake-claude.ts / fake-blender.ts (stand-ins for tests), routes/
 src/mcp/      Kairos tools for Claude Code: server.ts (stdio entry), tools.ts, hub-client.ts (calls the hub)
 src/web/      React UI: components/, pages/, player/, icons/, theme/
 src/film/     bridge.js: plain JS the film server adds to every film page
-src/shared/   Code used by both sides (zod schemas, ports, film-protocol.ts, marks.ts)
+src/shared/   Code used by both sides (zod schemas, ports, film-protocol.ts, marks.ts, model.ts: model recipes)
+blender/      Kairos' own Python tools that run inside Blender (build.py + kairos/: recipe -> .glb, checks, sheet)
 templates/    Templates Kairos ships, one folder each: template.json + the film's files ({{placeholders}} filled in)
 skills/       The Kairos skills for Claude Code (SKILL.md + supporting files; not formatted by Biome)
 scripts/      Small maintenance scripts
@@ -56,10 +59,10 @@ public/       Static files copied as-is into the UI build
 The Films page shows a **Get set up** card (`src/web/components/SetupCard.tsx`, its steps in `src/web/setup.ts`)
 until four steps are done: the films folder, Claude Code (install, then Connect), voices (a fish.audio key, checked
 with fish.audio before it's saved; the link is the project's fish.audio referral, `FISH_AUDIO_URL`) and the computer
-(ffmpeg and Chrome or Edge, with the install command for the system from `/api/health`'s `platform`). Its **Check
-again** calls `POST /api/system/recheck`: the hub looks for ffmpeg and the browser once more on the PATH as it is now
-(`currentPath`: on Windows read again from the registry, so something installed with winget while Kairos runs is
-found) and the renderer and the camera use what it found. When the last step turns green the card says you're ready,
+(ffmpeg, Chrome or Edge, and Blender, with the install command for the system from `/api/health`'s `platform`). Its
+**Check again** calls `POST /api/system/recheck`: the hub looks for ffmpeg, the browser and Blender once more on the
+PATH as it is now (`currentPath`: on Windows read again from the registry, so something installed with winget while
+Kairos runs is found) and the renderer, the camera and the model builder use what it found. When the last step turns green the card says you're ready,
 then it doesn't come back; × hides it in this browser, and Settings shows a line to bring it back.
 
 ## Films
@@ -227,6 +230,42 @@ Its engine:
   - **Without a graphics card** (software drawing: a computer without one, or a render with the card turned off),
     everything gets draft.
   - **`?look=`** in the page's address, or `SETTINGS.look` in story.js, forces one.
+
+## 3D models (Blender)
+
+Films get detailed 3D things from Blender, but **Claude never writes Python**: it writes a **recipe**,
+`models/<name>.model.json` (plain JSON, `ModelRecipeSchema` in `src/shared/model.ts`: materials and parts, each a
+shape (box, cylinder, cone, sphere, capsule, torus, lathe, extrude, tube) with its place, `bevel`, `subdivide`,
+`cut`, `mirror`, `repeat`, `group`). Recipe space is three.js': metres, Y up, the front facing +Z.
+
+- **Finding Blender** (`src/server/blender.ts`): `KAIROS_BLENDER`, the PATH, Blender Foundation installs (newest
+  first), macOS and Linux places, and Steam (every library in `libraryfolders.vdf`). `probeBlender` asks its version;
+  5.2 or newer is needed (`MIN_BLENDER`). `GET /api/system/blender`, Check again, the setup card and Settings show it.
+- **Running it safely:** only Kairos' own tools in `blender/` ever run, as `blender --factory-startup
+  --disable-autoexec --background --python-exit-code 1 --python blender/build.py -- job.json`. The hub checks each
+  recipe first, so Blender only gets valid data. One job at a time for the whole hub, with a time limit; closing ends
+  the process tree. `.cmd` wrappers go through cmd.exe.
+- **Building** (`src/server/models.ts`, `Models`): a recipe's hash (its parsed JSON, key order and spaces ignored,
+  plus `builderHash()` of `blender/`) says whether `models/<name>.info.json` is up to date. The build writes:
+  - `models/<name>.glb`: glTF with nodes `body` + one per group at its pivot (no turns), solid materials
+    single-sided, a material's `texture` in its extras;
+  - `models/<name>.info.json`: size, physics boxes `{ x, y, z, w, h, d, rot }` as in Blocky, seats, spots, groups,
+    triangles, problems, warnings;
+  - `.kairos/models/<name>.png`: front, right side, three-quarter, from above; a 1.8 m figure for models of 60 cm or
+    more; a grid.
+
+  Files are written under hidden names, then renamed, so the preview reloads once. A failed build is kept in
+  `.kairos/models.json` with its hash: the same recipe isn't tried again by itself.
+- **By itself:** after a film's files change (`films-changed`), changed recipes build once it's been quiet for 1.5 s
+  (`models-changed` events). The built files don't start it again: nothing is out of date.
+- **Checks** (`blender/kairos/checks.py`): parts that touch nothing leading to the floor, wall or ceiling (`mount`),
+  the wrong `size`, over the triangle budget (20,000; 2,000 for `detail: "low"`), below or above the ground, an
+  off-centre middle, open shapes.
+- **Routes:** `GET /api/films/:id/models`, `POST /api/films/:id/models/build { names?, force? }`,
+  `GET /api/films/:id/models/:name/sheet`. Claude uses **`kairos_build`** (results, problems and up to 4 sheets) and
+  the `kairos-blender` skill (with `recipes.md`: examples that build cleanly).
+- **Tests:** `fake-blender.ts` stands in for Blender; `models.test.ts` also builds with the real Blender when it is
+  installed.
 
 ## Files: uploads, assets and references
 
@@ -434,7 +473,7 @@ count and the out-of-date marks on timeline clips. A clip clicked on the timelin
 The **Kairos tools** are an MCP server (`src/mcp/server.ts`, stdio) that Claude Code starts. Settings → Claude Code
 → Connect runs `claude mcp add --scope user kairos -- <node> <repo>/src/mcp/server.ts`. The server only calls the
 hub over HTTP (`KAIROS_PORT`) and never touches files itself. Tools default to the film whose folder Claude runs
-in. `kairos_notes` and `kairos_frame` return PNG pictures, which Claude sees. Keep each answer under Claude Code's
+in. `kairos_notes`, `kairos_frame` and `kairos_build` return PNG pictures, which Claude sees. Keep each answer under Claude Code's
 25,000-token limit: a 1280×720 picture costs about 1,200 tokens, so `kairos_notes` pages through notes. The voice
 tools (`kairos_voices`, `kairos_say`, `kairos_words`) say they spend the user's fish.audio credits, so Claude uses
 them only when asked. Stdout carries the protocol, so the MCP server logs to stderr only.

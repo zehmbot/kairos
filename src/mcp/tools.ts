@@ -7,6 +7,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import { formatSize } from "../shared/media.ts";
+import { ModelNameSchema } from "../shared/model.ts";
 import { DEV_WEB_PORT, HOST } from "../shared/ports.ts";
 import { scriptLineStatus } from "../shared/script.ts";
 import {
@@ -630,6 +631,100 @@ export function createKairosServer(context: ToolContext): McpServer {
           ? `Problems found:\n${checks.map((check) => `- ${check}`).join("\n")}`
           : "No problems found.";
         return { content: [text(`The ${sheet} sheet of "${id}". ${found}`), image(png)] };
+      },
+    ),
+  );
+
+  server.registerTool(
+    "kairos_build",
+    {
+      title: "Build 3D models with Blender",
+      description:
+        "Builds the film's 3D models with Blender and shows each one: a picture with four views (front, right side, three-quarter from the front right, from above; a grey 1.8 m person for scale, on a grid of 10 cm, 50 cm or 1 m squares) and the problems its checks found (parts floating, the wrong size, too many triangles, below the ground). A model is a recipe you write in models/<name>.model.json: plain JSON (materials and parts: box, cylinder, cone, sphere, capsule, torus, lathe, extrude, tube, with bevel, cut, mirror, repeat, group), never code; the kairos-blender skill explains it. Kairos builds models/<name>.glb (load it with three.js' GLTFLoader: Y up, metres, front +Z) and models/<name>.info.json (size, physics boxes, seats, spots, groups). Without `models`, it builds every model whose recipe changed and lists them all. Kairos also builds a changed recipe by itself a moment after it's saved; call this to see the result. Build a few models per call.",
+      inputSchema: {
+        film: filmArg,
+        models: z
+          .array(ModelNameSchema)
+          .max(12)
+          .optional()
+          .describe(
+            "Model names (their file names in models/, without .model.json). Their pictures are shown even when they're up to date.",
+          ),
+        force: z.boolean().optional().describe("Build them again even when they're up to date."),
+      },
+      annotations: {
+        readOnlyHint: false,
+        destructiveHint: false,
+        idempotentHint: true,
+        openWorldHint: false,
+      },
+    },
+    safely(
+      async ({ film, models, force }: { film?: string; models?: string[]; force?: boolean }) => {
+        const id = await filmId(film);
+        const report = await hub.buildModels(id, { names: models, force });
+        const list = await hub.models(id);
+        if (!list.blender && report.results.every((result) => result.outcome !== "built")) {
+          // Nothing could be built: say why first.
+          if (list.models.some((model) => model.state === "new" || model.state === "outdated")) {
+            return problem(
+              "Blender isn't available on this computer (not installed, or older than 5.2). Ask the user to install Blender, then use Check again on Kairos' Films page.",
+            );
+          }
+        }
+        const out: string[] = [];
+        const show: string[] = [];
+        const metres = (v: number) =>
+          v < 1 ? `${Math.round(v * 100)} cm` : `${Number(v.toFixed(2))} m`;
+        for (const result of report.results) {
+          if (result.outcome === "failed") {
+            out.push(`✗ ${result.name}: ${result.error ?? "failed"}`);
+            continue;
+          }
+          const info = result.info;
+          const head = `${result.outcome === "built" ? "Built" : "Up to date"}: ${result.name}`;
+          if (info) {
+            const [w, h, d] = info.size;
+            const groups = Object.keys(info.groups);
+            out.push(
+              `${head}, ${metres(w)} wide × ${metres(h)} tall × ${metres(d)} deep, ${info.triangles.toLocaleString("en")} triangles, ${info.boxes.length} physics box${info.boxes.length === 1 ? "" : "es"}${groups.length ? `, moving groups: ${groups.join(", ")}` : ""}${result.seconds ? ` (${result.seconds} s)` : ""}.`,
+            );
+            for (const found of info.problems) out.push(`  Problem: ${found}`);
+            for (const warning of info.warnings) out.push(`  Note: ${warning}`);
+          } else out.push(`${head}.`);
+          if (result.outcome === "built" || models?.includes(result.name)) show.push(result.name);
+        }
+        if (!models) {
+          const others = list.models.filter(
+            (model) => !report.results.some((result) => result.name === model.name),
+          );
+          if (others.length) {
+            out.push(
+              `Other models: ${others.map((model) => `${model.name} (${model.state}${model.problems.length ? `, ${model.problems.length} problem${model.problems.length === 1 ? "" : "s"}` : ""})`).join(", ")}.`,
+            );
+          }
+          if (list.models.length === 0) {
+            out.push(
+              "This film has no models yet. Write a recipe in models/<name>.model.json (see the kairos-blender skill), then call kairos_build.",
+            );
+          }
+        }
+        const MAX_PICTURES = 4;
+        const pictures = [];
+        for (const name of show.slice(0, MAX_PICTURES)) {
+          const png = await hub.modelSheet(id, name).catch(() => null);
+          if (png)
+            pictures.push(
+              text(`${name}: front, right side / three-quarter, from above.`),
+              image(png),
+            );
+        }
+        if (show.length > MAX_PICTURES) {
+          out.push(
+            `(Pictures of ${show.length - MAX_PICTURES} more: call kairos_build with their names.)`,
+          );
+        }
+        return { content: [text(out.join("\n") || "Nothing to build."), ...pictures] };
       },
     ),
   );

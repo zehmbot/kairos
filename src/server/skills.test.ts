@@ -236,6 +236,7 @@ describe("the skills Kairos ships", () => {
     expect(names.sort()).toEqual([
       "kairos",
       "kairos-3d",
+      "kairos-blender",
       "kairos-blocky",
       "kairos-camera",
       "kairos-captions",

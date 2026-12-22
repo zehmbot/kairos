@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useId, useState } from "react";
 import { useConnectClaude, useRecheck, useVoiceKey } from "../api.ts";
-import { ffmpegInstall, setSetupHidden, setupHidden, useSetup } from "../setup.ts";
+import { blenderInstall, ffmpegInstall, setSetupHidden, setupHidden, useSetup } from "../setup.ts";
 import { PixelButton } from "./PixelButton.tsx";
 import { PixelIcon } from "./PixelIcon.tsx";
 import { PixelPanel } from "./PixelPanel.tsx";
@@ -162,12 +162,9 @@ function VoicesStep({ setup }: { setup: ReturnType<typeof useSetup> }) {
   );
 }
 
-/** Your computer: ffmpeg (videos) and Chrome or Edge (pictures, rendering), looked for again on demand. */
-function ComputerStep({ setup }: { setup: ReturnType<typeof useSetup> }) {
-  const recheck = useRecheck();
+/** A command to type in a terminal, with a button that copies it. */
+function Command({ command }: { command: string }) {
   const [copied, setCopied] = useState(false);
-  const command = ffmpegInstall(setup.platform);
-  const missing = recheck.isSuccess && !(setup.ffmpeg && setup.browser);
   const copy = () => {
     navigator.clipboard
       ?.writeText(command)
@@ -178,29 +175,44 @@ function ComputerStep({ setup }: { setup: ReturnType<typeof useSetup> }) {
       .catch(() => undefined);
   };
   return (
+    <div className="setup-command">
+      <code>{command}</code>
+      <PixelButton
+        variant="ghost"
+        data-size="small"
+        icon={copied ? "check" : "copy"}
+        aria-label="Copy the command"
+        tip={copied ? "Copied" : "Copy"}
+        onClick={copy}
+      />
+    </div>
+  );
+}
+
+/**
+ * Your computer: ffmpeg (videos), Chrome or Edge (pictures, rendering) and Blender (3D models), looked for again on
+ * demand.
+ */
+function ComputerStep({ setup }: { setup: ReturnType<typeof useSetup> }) {
+  const recheck = useRecheck();
+  const { state } = setup;
+  const ready = state.ffmpeg === true && state.browser === true && state.blender === true;
+  const missing = recheck.isSuccess && !ready;
+  const blenderName = setup.blender ? `Blender ${setup.blender.version}` : "Blender";
+  return (
     <Step
       n={4}
-      done={setup.state.ffmpeg === true && setup.state.browser === true}
+      done={ready}
       title="Your computer"
-      summary={`ffmpeg ${setup.ffmpeg?.version.split("-")[0] ?? ""} and ${setup.browser?.name ?? "the browser"} are ready to make your videos.`}
+      summary={`ffmpeg ${setup.ffmpeg?.version.split("-")[0] ?? ""}, ${setup.browser?.name ?? "the browser"} and ${blenderName} are ready to make your videos.`}
     >
-      {setup.state.ffmpeg === false && (
+      {state.ffmpeg === false && (
         <>
           <p>ffmpeg turns your films into videos. Install it with this command, in a terminal:</p>
-          <div className="setup-command">
-            <code>{command}</code>
-            <PixelButton
-              variant="ghost"
-              data-size="small"
-              icon={copied ? "check" : "copy"}
-              aria-label="Copy the command"
-              tip={copied ? "Copied" : "Copy"}
-              onClick={copy}
-            />
-          </div>
+          <Command command={ffmpegInstall(setup.platform)} />
         </>
       )}
-      {setup.state.browser === false && (
+      {state.browser === false && (
         <>
           <p>Chrome or Edge takes the pictures of your frames and draws your videos.</p>
           <div className="setup-actions">
@@ -208,6 +220,21 @@ function ComputerStep({ setup }: { setup: ReturnType<typeof useSetup> }) {
           </div>
         </>
       )}
+      {state.blender === false &&
+        (setup.blender ? (
+          <p>
+            Blender {setup.blender.version} is too old: Kairos needs Blender 5.2 or newer to build
+            the 3D things in your films. Update it, then check again.
+          </p>
+        ) : (
+          <>
+            <p>
+              Blender builds the 3D things in your films: people, furniture, whole places. Install
+              it with this command, or from Steam (Kairos finds it there too):
+            </p>
+            <Command command={blenderInstall(setup.platform)} />
+          </>
+        ))}
       <div className="setup-actions">
         <PixelButton
           variant="ghost"
@@ -227,7 +254,7 @@ function ComputerStep({ setup }: { setup: ReturnType<typeof useSetup> }) {
 }
 
 /**
- * Get set up (Films page): your films folder, Claude Code, voices and your computer, each with one thing to do and
+ * Get set up (Films page): your films folder, Claude Code, voices and your computer (ffmpeg, a browser, Blender), each with one thing to do and
  * a check once done. When the last one turns green it says you're ready, then it doesn't come back. × hides it
  * (Settings shows it again).
  */

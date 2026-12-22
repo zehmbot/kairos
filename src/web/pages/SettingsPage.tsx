@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Link } from "react-router";
 import {
+  useBlender,
   useCamera,
   useClaude,
   useConnectClaude,
@@ -109,20 +110,23 @@ function ClaudePanel() {
 }
 
 /**
- * Kairos itself, the browser that takes pictures of frames and ffmpeg for videos: one line, and the details when
- * you open it. A missing browser or ffmpeg shows even when it's closed.
+ * Kairos itself, the browser that takes pictures of frames, ffmpeg for videos and Blender for 3D models: one line,
+ * and the details when you open it. A missing browser, ffmpeg or Blender shows even when it's closed.
  */
 function ComputerPanel() {
   const health = useHealth();
   const camera = useCamera();
   const info = useExportInfo();
+  const blenderStatus = useBlender();
   const [open, setOpen] = useState(false);
   const browser = camera.data?.browser ?? null;
   const ffmpeg = info.data?.ffmpeg ?? null;
+  const blender = blenderStatus.data?.blender ?? null;
   const summary = [
     health.data ? `Kairos ${health.data.version}` : null,
     browser ? `${browser.name} for pictures` : null,
     ffmpeg ? `ffmpeg ${ffmpeg.version.split("-")[0]} for videos` : null,
+    blender?.ok ? `Blender ${blender.version} for 3D models` : null,
   ].filter(Boolean);
 
   return (
@@ -153,6 +157,13 @@ function ComputerPanel() {
             Gyan.FFmpeg, on macOS: brew install ffmpeg), then restart Kairos.
           </Notice>
         )}
+        {blenderStatus.data && !blender?.ok && (
+          <Notice title={blender ? "Blender is too old" : "Blender is missing"}>
+            {blender
+              ? `Kairos builds 3D models with Blender 5.2 or newer, and this one is ${blender.version}. Update it, then use Check again on the Films page.`
+              : "Kairos builds the 3D things in your films with Blender. Install Blender 5.2 or newer (from blender.org or Steam), then use Check again on the Films page."}
+          </Notice>
+        )}
         {!open ? (
           <p className="hint">{summary.length ? summary.join(" · ") : "Checking..."}</p>
         ) : (
@@ -171,6 +182,14 @@ function ComputerPanel() {
                 <dt>Pictures</dt>
                 <dd>
                   {browser.name}, hidden in the background: {browser.path}
+                </dd>
+              </>
+            )}
+            {blender && (
+              <>
+                <dt>3D models</dt>
+                <dd>
+                  Blender {blender.version}: {blender.path}
                 </dd>
               </>
             )}

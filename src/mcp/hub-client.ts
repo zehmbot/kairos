@@ -1,6 +1,12 @@
 import { z } from "zod";
 import { CHECKS_HEADER, STORY_LENGTH_HEADER } from "../shared/film-protocol.ts";
 import {
+  type FilmModels,
+  FilmModelsSchema,
+  type ModelBuildReport,
+  ModelBuildReportSchema,
+} from "../shared/model.ts";
+import {
   ApiErrorSchema,
   type Asset,
   AssetSchema,
@@ -111,6 +117,15 @@ export interface Hub {
   references(id: string): Promise<Reference[]>;
   /** Sheet `n` (from 1) of a reference: a PNG. */
   referenceSheet(id: string, ref: string, n: number): Promise<Buffer>;
+  /** The film's 3D models and where each stands. */
+  models(id: string): Promise<FilmModels>;
+  /** Builds the film's models with Blender (only `names`; `force` builds them again even when up to date). */
+  buildModels(
+    id: string,
+    options: { names?: string[]; force?: boolean },
+  ): Promise<ModelBuildReport>;
+  /** A model's picture sheet (four views): a PNG. */
+  modelSheet(id: string, name: string): Promise<Buffer>;
   filmVoices(id: string): Promise<FilmVoices>;
   setFilmVoices(id: string, voices: FilmVoices): Promise<FilmVoices>;
   voiceLibrary(query: string, mine: boolean): Promise<VoiceInfo[]>;
@@ -262,6 +277,24 @@ export class HubClient implements Hub {
   referenceSheet(id: string, ref: string, n: number) {
     return this.#bytes(
       `/api/films/${encodeURIComponent(id)}/references/${encodeURIComponent(ref)}/sheets/${n}`,
+    );
+  }
+
+  models(id: string) {
+    return this.#json(FilmModelsSchema, `/api/films/${encodeURIComponent(id)}/models`);
+  }
+
+  buildModels(id: string, options: { names?: string[]; force?: boolean }) {
+    return this.#json(
+      ModelBuildReportSchema,
+      `/api/films/${encodeURIComponent(id)}/models/build`,
+      this.#send("POST", options),
+    );
+  }
+
+  modelSheet(id: string, name: string) {
+    return this.#bytes(
+      `/api/films/${encodeURIComponent(id)}/models/${encodeURIComponent(name)}/sheet`,
     );
   }
 

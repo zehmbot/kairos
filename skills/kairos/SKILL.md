@@ -232,7 +232,8 @@ Kairos serves three.js to every film. Add this import map to `index.html`, then 
 </script>
 ```
 
-The kairos-3d skill has the details.
+The kairos-3d skill has the details. For a detailed 3D thing (furniture, a prop, a building), write a Blender
+recipe in `models/` and build it with `kairos_build`: the kairos-blender skill explains how.
 
 ## Before you say you're done
 

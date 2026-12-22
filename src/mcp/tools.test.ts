@@ -3,6 +3,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it } from "vitest";
+import type { FilmModels, ModelBuildReport, ModelInfo } from "../shared/model.ts";
 import type {
   Asset,
   FilmChange,
@@ -164,6 +165,22 @@ class FakeHub implements Hub {
     return this.references_;
   }
   async referenceSheet() {
+    this.#check();
+    return PNG;
+  }
+  models_: FilmModels = { blender: true, models: [] };
+  buildReport: ModelBuildReport = { blender: "5.3.1", results: [] };
+  buildsAsked: { id: string; names?: string[]; force?: boolean }[] = [];
+  async models() {
+    this.#check();
+    return this.models_;
+  }
+  async buildModels(id: string, options: { names?: string[]; force?: boolean }) {
+    this.#check();
+    this.buildsAsked.push({ id, ...options });
+    return this.buildReport;
+  }
+  async modelSheet() {
     this.#check();
     return PNG;
   }
@@ -393,6 +410,7 @@ describe("Kairos tools", () => {
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name).sort()).toEqual([
       "kairos_assets",
+      "kairos_build",
       "kairos_film_settings",
       "kairos_films",
       "kairos_frame",
@@ -477,6 +495,84 @@ describe("Kairos tools", () => {
     expect(texts(shown)).toContain("- rock has no real size in sizes.js");
     expect(images(shown)).toHaveLength(1);
     expect(hub.sheetsAsked.at(-1)).toEqual({ id: "intro", name: "places", place: "town" });
+  });
+
+  it("builds 3D models and shows their pictures and problems", async () => {
+    const hub = new FakeHub();
+    await connect(hub);
+    const info = (name: string, problems: string[] = []): ModelInfo => ({
+      kairos: "model-info/1",
+      name,
+      hash: "h",
+      builder: "b",
+      blender: "5.3.1",
+      size: [0.8, 0.75, 0.8],
+      bounds: { min: [-0.4, 0, -0.4], max: [0.4, 0.75, 0.4] },
+      mount: "floor",
+      triangles: 1576,
+      materials: ["wood"],
+      meshes: ["body", "lid"],
+      groups: { lid: { pivot: [0, 0.75, -0.4] } },
+      boxes: [{ part: "top", x: 0, y: 0.73, z: 0, w: 0.8, h: 0.04, d: 0.8, rot: 0 }],
+      seats: [],
+      spots: {},
+      problems,
+      warnings: [],
+    });
+    hub.buildReport = {
+      blender: "5.3.1",
+      results: [
+        {
+          name: "table",
+          outcome: "built",
+          seconds: 1.9,
+          info: info("table", ['"vase" floats: it touches nothing that leads to the ground.']),
+        },
+        {
+          name: "lamp",
+          outcome: "failed",
+          error:
+            "The recipe has problems:\n- parts[0].radius: A cylinder's radius must be more than 0.",
+        },
+      ],
+    };
+    hub.models_ = {
+      blender: true,
+      models: [
+        { name: "table", state: "ready", problems: [], warnings: [], sheet: true },
+        { name: "lamp", state: "broken", problems: [], warnings: [], sheet: false },
+        { name: "chair", state: "ready", problems: [], warnings: [], sheet: true },
+      ],
+    };
+    const result = await call("kairos_build");
+    const words = texts(result);
+    expect(words).toContain(
+      "Built: table, 80 cm wide × 75 cm tall × 80 cm deep, 1,576 triangles, 1 physics box, moving groups: lid (1.9 s).",
+    );
+    expect(words).toContain('Problem: "vase" floats');
+    expect(words).toContain("✗ lamp: The recipe has problems:");
+    expect(words).toContain("Other models: chair (ready).");
+    expect(images(result)).toHaveLength(1);
+    expect(hub.buildsAsked.at(-1)).toEqual({ id: "intro", names: undefined, force: undefined });
+
+    // Named models show their pictures even when they were up to date.
+    hub.buildReport = {
+      blender: null,
+      results: [{ name: "chair", outcome: "ready", info: info("chair") }],
+    };
+    const again = await call("kairos_build", { models: ["chair"] });
+    expect(texts(again)).toContain("Up to date: chair");
+    expect(images(again)).toHaveLength(1);
+
+    // Without Blender, it says what to do.
+    hub.buildReport = { blender: null, results: [] };
+    hub.models_ = {
+      blender: false,
+      models: [{ name: "sofa", state: "new", problems: [], warnings: [], sheet: false }],
+    };
+    const missing = await call("kairos_build");
+    expect(missing.isError).toBe(true);
+    expect(texts(missing)).toContain("Blender isn't available");
   });
 
   it("shows a frame, or the film's error", async () => {

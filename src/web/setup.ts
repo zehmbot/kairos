@@ -1,8 +1,10 @@
 /**
  * The setup card (Films page): what you need before making films, and what's done. Four steps: your films folder,
- * Claude Code (installed, then connected), voices (a fish.audio key) and your computer (ffmpeg and a browser).
+ * Claude Code (installed, then connected), voices (a fish.audio key) and your computer (ffmpeg, a browser and
+ * Blender).
  */
 import {
+  useBlender,
   useCamera,
   useClaude,
   useExportInfo,
@@ -21,6 +23,8 @@ export interface SetupState {
   voices: boolean | null;
   ffmpeg: boolean | null;
   browser: boolean | null;
+  /** Blender, new enough (5.2 or newer). */
+  blender: boolean | null;
 }
 
 export interface SetupProgress {
@@ -37,7 +41,7 @@ export function setupProgress(state: SetupState): SetupProgress {
     folder: state.folder === true,
     claude: state.claude === "connected",
     voices: state.voices === true,
-    computer: state.ffmpeg === true && state.browser === true,
+    computer: state.ffmpeg === true && state.browser === true && state.blender === true,
   };
   const count = SETUP_STEPS.filter((step) => done[step]).length;
   return {
@@ -54,6 +58,13 @@ export function ffmpegInstall(platform: string): string {
   if (platform === "win32") return "winget install Gyan.FFmpeg";
   if (platform === "darwin") return "brew install ffmpeg";
   return "sudo apt install ffmpeg";
+}
+
+/** How to install Blender on this computer, in one command (Steam works too: Kairos finds it there). */
+export function blenderInstall(platform: string): string {
+  if (platform === "win32") return "winget install BlenderFoundation.Blender";
+  if (platform === "darwin") return "brew install --cask blender";
+  return "sudo snap install blender --classic";
 }
 
 /** The card was closed with ×: it stays closed in this browser until Settings shows it again. */
@@ -81,6 +92,7 @@ export function useSetup() {
   const voice = useVoiceStatus();
   const exportInfo = useExportInfo();
   const camera = useCamera();
+  const blender = useBlender();
   const health = useHealth();
   const state: SetupState = {
     folder: workspace.data ? Boolean(workspace.data.path) : null,
@@ -94,6 +106,7 @@ export function useSetup() {
     voices: voice.data ? Boolean(voice.data.key) : null,
     ffmpeg: exportInfo.data ? Boolean(exportInfo.data.ffmpeg) : null,
     browser: camera.data ? Boolean(camera.data.browser) : null,
+    blender: blender.data ? Boolean(blender.data.blender?.ok) : null,
   };
   return {
     state,
@@ -103,6 +116,7 @@ export function useSetup() {
     voice: voice.data ?? null,
     ffmpeg: exportInfo.data?.ffmpeg ?? null,
     browser: camera.data?.browser ?? null,
+    blender: blender.data?.blender ?? null,
     platform: health.data?.platform ?? "",
     refetchClaude: () => void claude.refetch(),
   };

@@ -40,6 +40,10 @@ const GUIDES: Record<string, { title: string; words: string }> = {
     title: "Blocky",
     words: "Directing Blocky stories: acting, physics, camera and effects.",
   },
+  "kairos-blender": {
+    title: "3D models",
+    words: "Building furniture, props and buildings with Blender, at their real size.",
+  },
 };
 
 /**

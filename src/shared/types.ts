@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { BlenderInfoSchema } from "./model.ts";
 
 /** GET /api/health */
 export const HealthSchema = z.object({
@@ -955,10 +956,15 @@ export const ExportInfoSchema = z.object({
 });
 export type ExportInfo = z.infer<typeof ExportInfoSchema>;
 
-/** What Check again found: ffmpeg and its encoders, and the browser (null: still missing). */
+/** What Check again found: ffmpeg and its encoders, the browser and Blender (null: still missing). */
 export const SystemCheckSchema = ExportInfoSchema.extend({
   browser: z.object({ name: z.string(), path: z.string() }).nullable(),
+  blender: BlenderInfoSchema.nullable(),
 });
+
+/** GET /api/system/blender */
+export const BlenderStatusSchema = z.object({ blender: BlenderInfoSchema.nullable() });
+export type BlenderStatus = z.infer<typeof BlenderStatusSchema>;
 export type SystemCheck = z.infer<typeof SystemCheckSchema>;
 
 /**
@@ -1086,6 +1092,8 @@ export const HubEventSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("workspace-changed") }),
   z.object({ type: z.literal("notes-changed"), id: z.string() }),
   z.object({ type: z.literal("references-changed"), id: z.string() }),
+  /** A film's 3D models started building, were built, or failed. */
+  z.object({ type: z.literal("models-changed"), id: z.string() }),
   z.object({ type: z.literal("assets-changed") }),
   /** A render moved on (sent at most a few times a second). */
   z.object({ type: z.literal("render-progress"), job: RenderJobSchema }),

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ffmpegInstall, type SetupState, setupProgress } from "./setup.ts";
+import { blenderInstall, ffmpegInstall, type SetupState, setupProgress } from "./setup.ts";
 
 const ready: SetupState = {
   folder: true,
@@ -7,6 +7,7 @@ const ready: SetupState = {
   voices: true,
   ffmpeg: true,
   browser: true,
+  blender: true,
 };
 
 describe("setup progress", () => {
@@ -21,9 +22,11 @@ describe("setup progress", () => {
     expect(progress.complete).toBe(false);
   });
 
-  it("needs both ffmpeg and a browser for the computer step", () => {
+  it("needs ffmpeg, a browser and Blender for the computer step", () => {
     expect(setupProgress({ ...ready, browser: false }).done.computer).toBe(false);
     expect(setupProgress({ ...ready, ffmpeg: false }).done.computer).toBe(false);
+    expect(setupProgress({ ...ready, blender: false }).done.computer).toBe(false);
+    expect(setupProgress({ ...ready, blender: null }).known).toBe(false);
   });
 
   it("waits until every answer is in", () => {
@@ -36,5 +39,13 @@ describe("ffmpeg install command", () => {
     expect(ffmpegInstall("win32")).toBe("winget install Gyan.FFmpeg");
     expect(ffmpegInstall("darwin")).toBe("brew install ffmpeg");
     expect(ffmpegInstall("linux")).toBe("sudo apt install ffmpeg");
+  });
+});
+
+describe("Blender install command", () => {
+  it("fits the computer", () => {
+    expect(blenderInstall("win32")).toBe("winget install BlenderFoundation.Blender");
+    expect(blenderInstall("darwin")).toBe("brew install --cask blender");
+    expect(blenderInstall("linux")).toBe("sudo snap install blender --classic");
   });
 });

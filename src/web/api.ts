@@ -1,10 +1,12 @@
 import { type QueryClient, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import type { FilmSound } from "../shared/film-protocol.ts";
+import { FilmModelsSchema } from "../shared/model.ts";
 import {
   ApiErrorSchema,
   AssetSchema,
   type AudioTrack,
+  BlenderStatusSchema,
   type BriefAnswers,
   BriefFileSchema,
   CameraSchema,
@@ -94,6 +96,7 @@ export const queryKeys = {
   film: (id: string) => ["films", id],
   notes: (id: string) => ["films", id, "notes"],
   camera: ["camera"],
+  blender: ["blender"],
   claude: ["claude"],
   skills: ["skills"],
   export: ["export"],
@@ -113,6 +116,7 @@ export const queryKeys = {
   /** Which films Claude works on now (kept up to date by `claude-activity` events). */
   claudeActivity: ["claude-activity"],
   filmClaude: (id: string) => ["films", id, "claude"],
+  models: (id: string) => ["films", id, "models"],
 } as const;
 
 const notesUrl = (filmId: string) => `/api/films/${encodeURIComponent(filmId)}/notes`;
@@ -384,6 +388,23 @@ export function useDeleteNote(filmId: string) {
   });
 }
 
+/** Blender on this computer (null: not found), which builds films' 3D models. */
+export function useBlender() {
+  return useQuery({
+    queryKey: queryKeys.blender,
+    queryFn: () => call(BlenderStatusSchema, "/api/system/blender"),
+    staleTime: 60_000,
+  });
+}
+
+/** A film's 3D models and where each stands (kept fresh by `models-changed` events). */
+export function useFilmModels(filmId: string) {
+  return useQuery({
+    queryKey: queryKeys.models(filmId),
+    queryFn: () => call(FilmModelsSchema, `/api/films/${encodeURIComponent(filmId)}/models`),
+  });
+}
+
 export function useCamera() {
   return useQuery({
     queryKey: queryKeys.camera,
@@ -464,18 +485,18 @@ export function useOpenSkillFolder() {
   });
 }
 
-/** ffmpeg and the encoders that work on this computer. */
 /**
- * Looks for ffmpeg and the browser again (the setup card's Check again): what Kairos finds replaces what the video
+ * Looks for ffmpeg, the browser and Blender again (the setup card's Check again): what Kairos finds replaces what the video
  * tools and the camera said.
  */
 export function useRecheck() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: () => call(SystemCheckSchema, "/api/system/recheck", { method: "POST" }),
-    onSuccess: ({ browser, ...exportInfo }) => {
+    onSuccess: ({ browser, blender, ...exportInfo }) => {
       queryClient.setQueryData(queryKeys.export, exportInfo);
       queryClient.setQueryData(queryKeys.camera, { browser });
+      queryClient.setQueryData(queryKeys.blender, { blender });
       // Claude Code may have been installed meanwhile too.
       void queryClient.invalidateQueries({ queryKey: queryKeys.claude });
     },

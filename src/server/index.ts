@@ -7,6 +7,7 @@ import Fastify, { type FastifyInstance } from "fastify";
 import pkg from "../../package.json" with { type: "json" };
 import { DEFAULT_FILM_PORT, DEFAULT_HUB_PORT, DEV_WEB_PORT, HOST } from "../shared/ports.ts";
 import { ActivityBoard, narrationActivity } from "./activity.ts";
+import { Blender, builderHash, findBlender, probeBlender } from "./blender.ts";
 import { Camera, findBrowser } from "./camera.ts";
 import { claudeTools, findClaude } from "./claude-cli.ts";
 import { HooksFileError, installHooks } from "./claude-hooks.ts";
@@ -16,6 +17,7 @@ import { findFfmpeg, probeExport } from "./ffmpeg.ts";
 import { buildFilmServer } from "./film-server.ts";
 import { scanFilms } from "./films.ts";
 import { FilmSoundsSchema, syncEffectSounds } from "./fx.ts";
+import { Models } from "./models.ts";
 import { Renderer } from "./renderer.ts";
 import { assetRoutes } from "./routes/assets.ts";
 import { claudeRoutes } from "./routes/claude.ts";
@@ -24,6 +26,7 @@ import { eventRoutes } from "./routes/events.ts";
 import { filmRoutes } from "./routes/films.ts";
 import { filmPicture, framePicture, frameRoutes } from "./routes/frames.ts";
 import { healthRoutes } from "./routes/health.ts";
+import { modelRoutes } from "./routes/models.ts";
 import { noteRoutes } from "./routes/notes.ts";
 import { referenceRoutes } from "./routes/references.ts";
 import { renderRoutes } from "./routes/renders.ts";
@@ -172,16 +175,42 @@ renderRoutes(app, {
     return camera.browser ? takePicture : undefined;
   },
 });
-/** Looks for ffmpeg and the browser again, on the PATH as it is now (something installed since start counts). */
+// Blender builds films' 3D models (Kairos' own tools in blender/). Found and asked its version in the background.
+const logBlender = (info: Awaited<ReturnType<typeof probeBlender>>) =>
+  console.log(
+    info
+      ? `Blender: ${info.version}${info.ok ? "" : " (too old: Kairos needs 5.2 or newer)"}`
+      : "Blender: not found, 3D models can't be built",
+  );
+let blenderInfo = probeBlender(findBlender());
+void blenderInfo.then(logBlender);
+const blender = new Blender({ info: () => blenderInfo });
+const models = new Models({
+  blender,
+  builder: builderHash(),
+  onChange: (id) => studio.events.publish({ type: "models-changed", id }),
+});
+modelRoutes(app, studio, models);
+// A film's recipes changed: build them once it's quiet (the built files don't start it again: nothing's out of date).
+studio.events.subscribe((event) => {
+  const dir = studio.filmsDir;
+  if (event.type !== "films-changed" || !dir) return;
+  for (const id of event.ids) models.changed({ id, dir: join(dir, id) });
+});
+
+/** Looks for ffmpeg, the browser and Blender again, on the PATH as it is now (something installed since start counts). */
 systemRoutes(app, {
   recheck: async () => {
     const env = { ...process.env, PATH: await currentPath() };
     exportInfo = probeExport(findFfmpeg(process.platform, env));
     camera.browser = findBrowser(process.platform, env);
-    const info = await exportInfo;
+    blenderInfo = probeBlender(findBlender({ env }));
+    const [info, found] = await Promise.all([exportInfo, blenderInfo]);
     logExport(info);
-    return { ...info, browser: camera.browser };
+    logBlender(found);
+    return { ...info, browser: camera.browser, blender: found };
   },
+  blender: () => blenderInfo,
 });
 assetRoutes(app, studio);
 soundRoutes(app, studio);
@@ -287,6 +316,8 @@ for (const signal of ["SIGINT", "SIGTERM"] as const) {
     studio.close();
     activity.close();
     pictures.close();
+    models.close();
+    blender.close();
     Promise.allSettled([
       jobs.close(),
       renderer.close(),
